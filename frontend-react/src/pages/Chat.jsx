@@ -670,21 +670,21 @@ const Chat = () => {
               ? getSafeHttpsUrl(session.meetLink, '')
               : '';
             return (
-              <div key={session.sessionId} className="bg-green-50 dark:bg-surface-container rounded-xl p-3 flex items-center justify-between border border-green-200 dark:border-success-lime/20">
-                <div className="flex-1">
+              <div key={session.sessionId} className="bg-green-50 dark:bg-surface-container rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 border border-green-200 dark:border-success-lime/20">
+                <div className="flex-1 min-w-0">
                   <div className="font-label-md text-green-700 dark:text-success-lime text-xs uppercase tracking-wider">Upcoming Session</div>
                   <div className="font-body-md text-gray-900 dark:text-on-surface text-sm mt-0.5">{session.skill}</div>
                   <div className="font-label-md text-gray-500 text-xs mt-0.5">
                     {new Date(session.scheduledAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                   {meetLink && (
                     <a
                       href={meetLink}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="flex items-center gap-1 text-xs font-label-md text-blue-600 dark:text-blue-400 hover:underline"
+                      className="flex items-center gap-1 text-xs font-label-md text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
                     >
                       <Video size={14} /> Join
                     </a>
@@ -692,7 +692,7 @@ const Chat = () => {
                   <button
                     onClick={() => handleExportCalendar(session.sessionId)}
                     disabled={calendarLoading[session.sessionId]}
-                    className="bg-white dark:bg-surface-raised border border-green-200 dark:border-outline-variant rounded-full px-3 py-1.5 flex items-center gap-1.5 text-xs font-label-md text-green-700 dark:text-success-lime hover:bg-green-50 transition-colors"
+                    className="bg-white dark:bg-surface-raised border border-green-200 dark:border-outline-variant rounded-full px-3 py-1.5 flex items-center gap-1.5 text-xs font-label-md text-green-700 dark:text-success-lime hover:bg-green-50 transition-colors whitespace-nowrap"
                   >
                     {calendarLoading[session.sessionId] ? (
                       <Loader2 size={14} className="animate-spin" />
