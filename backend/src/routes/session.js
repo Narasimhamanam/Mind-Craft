@@ -6,7 +6,9 @@ const { formatValidationErrors } = require('../middleware/errorHandler');
 const { completeSession, cancelSession } = require('../services/sessionRouter');
 const { awardSessionComplete } = require('../services/tokenEconomy');
 const { evaluateAndPersistBadges } = require('../services/badgeCalculator');
-const { getSessionMeetLink, generateCalendarDeepLink, generateIcsCalendar, getAuthUrl } = require('../services/calendarExport');
+const {
+  getSessionMeetLink, generateCalendarDeepLink, exportSessionToCalendar, generateIcsCalendar, getAuthUrl,
+} = require('../services/calendarExport');
 const { prisma } = require('../config/prisma');
 const { resolveUser } = require('../utils/userResolver');
 const { getPagination } = require('../utils/pagination');
@@ -832,11 +834,13 @@ const handleExportCalendar = async (req, res, next) => {
     const isTeacher = session.teacher.clerkUserId === req.user.clerkUserId || session.teacherId === req.user.id;
     const peer = isTeacher ? session.learner : session.teacher;
 
-    const { htmlLink, meetLink } = generateCalendarDeepLink(
-      { ...session, id: sessionId },
-      peer?.name || 'Peer',
-      peer?.email || null,
-    );
+    const peerName = peer?.name || 'Peer';
+    const peerEmail = peer?.email || null;
+    const token = req.body?.googleTokens?.access_token;
+    const accessToken = typeof token === 'string' ? token.trim() : '';
+    const { htmlLink, meetLink } = req.method === 'POST' && accessToken
+      ? await exportSessionToCalendar(session, { access_token: accessToken }, peerName, peerEmail, req.body.timeZone)
+      : generateCalendarDeepLink(session, peerName, peerEmail);
 
     res.json({
       success: true,

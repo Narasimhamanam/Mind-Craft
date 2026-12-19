@@ -62,6 +62,7 @@ The database layer is managed by Prisma (`prisma/schema.prisma`) with the follow
 - `PUT /api/sessions/:id/reject`: Decline a session request.
 - `PUT /api/sessions/:id/complete`: Complete a session and distribute Mind Tokens.
 - `POST /api/sessions/:id/rate`: Submit a review and rating for a completed session.
+- `POST /api/sessions/:id/export-calendar` returns `htmlLink` and `meetLink` for an accepted upcoming session. Supply `googleTokens.access_token` to create a Google Calendar event and an optional IANA `timeZone` such as `Europe/Paris` (default UTC). If the token is missing or the API call fails, the response contains a prefilled calendar link.
 
 ### Chat & Messaging
 - `GET /api/chat/threads`: Get list of active chat threads for current user.
