@@ -4,6 +4,8 @@ import { MemoryRouter } from 'react-router-dom';
 import FindMate from '../pages/FindMate';
 import * as authContext from '../context/AuthContext';
 import * as peerHooks from '../hooks/usePeerMatches';
+import { matchService } from '../services/matchService';
+import { voiceService } from '../services/voiceService';
 
 vi.mock('react-force-graph-2d', () => ({
   default: () => <div data-testid="force-graph-2d" />,
@@ -30,6 +32,13 @@ vi.mock('../services/chatService', () => ({
 vi.mock('../services/voiceService', () => ({
   voiceService: {
     search: vi.fn(),
+  },
+}));
+
+vi.mock('../services/matchService', () => ({
+  matchService: {
+    getMatches: vi.fn(),
+    sendRequest: vi.fn(),
   },
 }));
 
@@ -75,6 +84,7 @@ describe('FindMate Component', () => {
     mockFollowMutateAsync = vi.fn().mockResolvedValue({});
 
     authContext.useAuth.mockReturnValue({
+      currentUser: mockCurrentUser,
       user: mockCurrentUser,
     });
 
@@ -173,5 +183,84 @@ describe('FindMate Component', () => {
     await waitFor(() => {
       expect(screen.getByText('Ananya Sharma')).toBeInTheDocument();
     });
+  });
+
+  it('shows inline status feedback instead of window.alert when following a peer', async () => {
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    renderComponent();
+
+    fireEvent.click(screen.getAllByRole('button', { name: /^follow$/i })[0]);
+
+    await waitFor(() => {
+      expect(mockFollowMutateAsync).toHaveBeenCalledWith('mate-1');
+    });
+    expect(await screen.findByRole('status')).toHaveTextContent('Successfully followed user!');
+    expect(alertSpy).not.toHaveBeenCalled();
+    alertSpy.mockRestore();
+  });
+
+  it('clears stale voice search results when applying filters', async () => {
+    voiceService.search.mockResolvedValue({
+      data: {
+        transcript: 'graphs',
+        detectedSkill: 'Graphs',
+        matches: [{ uid: 'voice-mate', name: 'Vikram Voice', college: 'IIT Madras', teaches: ['Graphs'] }],
+      },
+    });
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: vi.fn().mockResolvedValue({ getTracks: () => [{ stop: vi.fn() }] }) },
+    });
+    const originalMediaRecorder = globalThis.MediaRecorder;
+    globalThis.MediaRecorder = class {
+      static isTypeSupported() { return true; }
+      mimeType = 'audio/webm';
+      start() { this.state = 'recording'; }
+      stop() {
+        this.state = 'inactive';
+        this.ondataavailable?.({ data: new Blob(['audio'], { type: 'audio/webm' }) });
+        this.onstop?.();
+      }
+    };
+
+    try {
+      renderComponent();
+      fireEvent.click(screen.getByRole('button', { name: /start voice search recording/i }));
+      fireEvent.click(await screen.findByRole('button', { name: /stop voice recording/i }));
+      expect(await screen.findByText('Vikram Voice')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: /show filters/i }));
+      fireEvent.click(screen.getByRole('button', { name: /apply filters/i }));
+
+      await waitFor(() => expect(screen.queryByText('Vikram Voice')).not.toBeInTheDocument());
+      expect(screen.getByText('Siddharth Rao')).toBeInTheDocument();
+    } finally {
+      globalThis.MediaRecorder = originalMediaRecorder;
+    }
+  });
+
+  it('loads additional match pages when hasMore is true', async () => {
+    peerHooks.usePeerMatches.mockReturnValue({
+      data: { data: mockMatches, offset: 0, limit: 2, hasMore: true },
+      isLoading: false,
+      isError: false,
+    });
+    matchService.getMatches.mockResolvedValue({
+      data: [mockMatches[0], { uid: 'mate-3', name: 'Kabir Mehta', college: 'NIT Surathkal', teaches: ['OS'] }],
+      offset: 2,
+      limit: 2,
+      hasMore: false,
+    });
+
+    renderComponent();
+    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+
+    await waitFor(() => expect(matchService.getMatches).toHaveBeenCalledWith(
+      'current-user-uid',
+      expect.objectContaining({ offset: 2 }),
+    ));
+    expect(await screen.findByText('Kabir Mehta')).toBeInTheDocument();
+    expect(screen.getAllByText('Siddharth Rao')).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: /load more/i })).not.toBeInTheDocument();
   });
 });
