@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { useNotifications } from '../context/NotificationContext';
 import { chatService } from '../services/chatService';
 import { sessionService } from '../services/sessionService';
-import { ArrowLeft, Send, Check, CheckCheck, Clock, CalendarPlus, Star, X, Loader2, MessageSquare, Plus } from 'lucide-react';
+import { ArrowLeft, Send, Check, CheckCheck, Clock, CalendarPlus, Star, X, Loader2, MessageSquare, Plus, Video } from 'lucide-react';
 import DatePicker from 'react-datepicker';
 import 'react-datepicker/dist/react-datepicker.css';
 import { readCache, writeCache } from '../utils/cache';
@@ -665,29 +665,46 @@ const Chat = () => {
               </div>
             </div>
           ))}
-          {upcomingSessions.map(session => (
-            <div key={session.sessionId} className="bg-green-50 dark:bg-surface-container rounded-xl p-3 flex items-center justify-between border border-green-200 dark:border-success-lime/20">
-              <div className="flex-1">
-                <div className="font-label-md text-green-700 dark:text-success-lime text-xs uppercase tracking-wider">Upcoming Session</div>
-                <div className="font-body-md text-gray-900 dark:text-on-surface text-sm mt-0.5">{session.skill}</div>
-                <div className="font-label-md text-gray-500 text-xs mt-0.5">
-                  {new Date(session.scheduledAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+          {upcomingSessions.map(session => {
+            const meetLink = session.mode === 'Online' && session.meetLink
+              ? getSafeHttpsUrl(session.meetLink, '')
+              : '';
+            return (
+              <div key={session.sessionId} className="bg-green-50 dark:bg-surface-container rounded-xl p-3 flex items-center justify-between border border-green-200 dark:border-success-lime/20">
+                <div className="flex-1">
+                  <div className="font-label-md text-green-700 dark:text-success-lime text-xs uppercase tracking-wider">Upcoming Session</div>
+                  <div className="font-body-md text-gray-900 dark:text-on-surface text-sm mt-0.5">{session.skill}</div>
+                  <div className="font-label-md text-gray-500 text-xs mt-0.5">
+                    {new Date(session.scheduledAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  {meetLink && (
+                    <a
+                      href={meetLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-1 text-xs font-label-md text-blue-600 dark:text-blue-400 hover:underline"
+                    >
+                      <Video size={14} /> Join
+                    </a>
+                  )}
+                  <button
+                    onClick={() => handleExportCalendar(session.sessionId)}
+                    disabled={calendarLoading[session.sessionId]}
+                    className="bg-white dark:bg-surface-raised border border-green-200 dark:border-outline-variant rounded-full px-3 py-1.5 flex items-center gap-1.5 text-xs font-label-md text-green-700 dark:text-success-lime hover:bg-green-50 transition-colors"
+                  >
+                    {calendarLoading[session.sessionId] ? (
+                      <Loader2 size={14} className="animate-spin" />
+                    ) : (
+                      <CalendarPlus size={14} />
+                    )}
+                    Add to Calendar
+                  </button>
                 </div>
               </div>
-              <button
-                onClick={() => handleExportCalendar(session.sessionId)}
-                disabled={calendarLoading[session.sessionId]}
-                className="bg-white dark:bg-surface-raised border border-green-200 dark:border-outline-variant rounded-full px-3 py-1.5 flex items-center gap-1.5 text-xs font-label-md text-green-700 dark:text-success-lime hover:bg-green-50 transition-colors"
-              >
-                {calendarLoading[session.sessionId] ? (
-                  <Loader2 size={14} className="animate-spin" />
-                ) : (
-                  <CalendarPlus size={14} />
-                )}
-                Add to Calendar
-              </button>
-            </div>
-          ))}
+            );
+          })}
           {completedUnrated.map(session => (
             <div key={session.sessionId} className="bg-purple-50 dark:bg-secondary-container/20 rounded-xl p-3 flex items-center justify-between border border-purple-200 dark:border-secondary-container/30">
               <div className="flex-1">
