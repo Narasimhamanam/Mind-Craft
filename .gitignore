@@ -52,3 +52,12 @@ coverage/
 **/.env*
 !*.env.example
 !**/.env.example
+
+# Internal Audits, Prompts & Local Planning (Never Commit)
+AUDIT_*.md
+FINAL_AUDIT_*.md
+SECURITY_AUDIT_*.md
+STRESS_AUDIT_*.md
+*REMEDIATION*.md
+*prompt*.md
+*PROMPT*.md
