@@ -11,6 +11,7 @@ import { readCache, writeCache } from '../utils/cache';
 import { useAppContext } from '../context/AppContext';
 import { getAvatarUrl } from '../utils/avatar';
 import { getSafeHttpsUrl, getSafeMediaUrl, getSafeWebUrl } from '../utils/urlSafety';
+import { getChatSessionBanners } from '../utils/chatSessions';
 
 import RatingModal from '../components/RatingModal';
 
@@ -612,9 +613,7 @@ const Chat = () => {
   }
 
   // Upcoming sessions for this match
-  const upcomingSessions = sessions.filter(s => s.status === 'upcoming');
-  const pendingSessions = sessions.filter(s => s.status === 'pending');
-  const completedUnrated = sessions.filter(s => s.status === 'completed' && (!s.rating || s.rating === 0));
+  const { upcomingSessions, pendingSessions, completedUnrated } = getChatSessionBanners(sessions);
 
   return (
     <div className="flex flex-col h-[calc(100vh-140px)] -mt-6 -mx-margin-mobile px-margin-mobile bg-white dark:bg-background-deep relative z-50">
