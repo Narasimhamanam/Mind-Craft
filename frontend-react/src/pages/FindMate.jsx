@@ -478,12 +478,21 @@ const FindMate = () => {
   const [pendingChatUids, setPendingChatUids] = useState(() => new Set());
   const [pendingRequestUids, setPendingRequestUids] = useState(() => new Set());
   const [requestedUids, setRequestedUids] = useState(() => new Set());
+  const [statusMessage, setStatusMessage] = useState(null);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
   const streamRef = useRef(null);
   const recorderFormatRef = useRef({ mimeType: 'audio/webm', extension: 'webm' });
   const isUnmountingRef = useRef(false);
+  const statusTimeoutRef = useRef(null);
+
+  const showStatus = (text, tone = 'success') => {
+    clearTimeout(statusTimeoutRef.current);
+    setStatusMessage({ text, tone });
+    statusTimeoutRef.current = setTimeout(() => setStatusMessage(null), 4000);
+  };
 
   const stopMediaTracks = () => {
     if (streamRef.current) {
@@ -504,11 +513,15 @@ const FindMate = () => {
         }
       }
       audioChunksRef.current = [];
+      if (statusTimeoutRef.current) clearTimeout(statusTimeoutRef.current);
       stopMediaTracks();
     };
   }, []);
 
   const currentUid = currentUser?.uid || currentUser?.id;
+  const paginationScope = `${currentUid || ''}:${JSON.stringify(appliedFilters)}`;
+  const [extraPage, setExtraPage] = useState({ scope: paginationScope, items: [], hasMore: null, offset: null, cursor: null });
+  const activeExtraPage = extraPage.scope === paginationScope ? extraPage : { items: [], hasMore: null, offset: null, cursor: null };
   const trimmedDebounced = searchSource === 'text' ? debouncedSearch.trim() : '';
   const trimmedSubmitted = searchSource === 'text' ? submittedQuery.trim() : '';
   const activeSearch =
@@ -530,9 +543,23 @@ const FindMate = () => {
 
   const hasActiveFilters = appliedFilters.college || appliedFilters.department || appliedFilters.year || appliedFilters.minRating > 0 || appliedFilters.sortBy !== 'relevance';
 
-  const initialMatches = (matchesResponse?.data || matchesResponse?.matches || []).map(normalizeMate);
+  const initialMatches = useMemo(
+    () => (matchesResponse?.data || matchesResponse?.matches || []).map(normalizeMate),
+    [matchesResponse],
+  );
+  const combinedInitialMatches = useMemo(() => {
+    if (!activeExtraPage.items.length) return initialMatches;
+    const seen = new Set();
+    return [...initialMatches, ...activeExtraPage.items].filter((mate) => {
+      if (!mate?.uid) return true;
+      if (seen.has(mate.uid)) return false;
+      seen.add(mate.uid);
+      return true;
+    });
+  }, [initialMatches, activeExtraPage.items]);
   const searchedMatches = (searchResponse?.data || []).map(normalizeMate);
-  const sourceMatches = activeSearch ? searchedMatches : (allMatches.length ? allMatches : initialMatches);
+  const sourceMatches = activeSearch ? searchedMatches : (allMatches.length ? allMatches : combinedInitialMatches);
+  const hasMoreMatches = !activeSearch && !allMatches.length && Boolean(activeExtraPage.hasMore ?? matchesResponse?.hasMore);
 
   // Whenever allMatches or appliedFilters change, re-compute displayed matches
   const matches = useMemo(() => {
@@ -564,12 +591,12 @@ const FindMate = () => {
   const startRecording = async () => {
     try {
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-        alert('Voice search is not supported in this browser. Please use Chrome, Edge, or Safari 14.1+.');
+        showStatus('Voice search is not supported in this browser. Please use Chrome, Edge, or Safari 14.1+.', 'error');
         return;
       }
       const recorderFormat = getSupportedRecorderFormat();
       if (!recorderFormat) {
-        alert('This browser cannot record a supported audio format. Please try Chrome or Edge.');
+        showStatus('This browser cannot record a supported audio format. Please try Chrome or Edge.', 'error');
         return;
       }
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -602,9 +629,9 @@ const FindMate = () => {
       console.error('Microphone access denied or error:', err);
       stopMediaTracks();
       if (err.name === 'NotAllowedError' || err.name === 'SecurityError') {
-        alert('Microphone access is required for voice search. Please allow access in your browser settings.');
+        showStatus('Microphone access is required for voice search. Please allow access in your browser settings.', 'error');
       } else {
-        alert('Microphone access failed: ' + err.message);
+        showStatus('Microphone access failed: ' + err.message, 'error');
       }
     }
   };
@@ -642,7 +669,7 @@ const FindMate = () => {
       }
     } catch (err) {
       console.error('Voice search failed:', err);
-      alert(err.response?.data?.error || 'Voice search failed. Please try again or use text search.');
+      showStatus(err.response?.data?.error || 'Voice search failed. Please try again or use text search.', 'error');
     } finally {
       setLoading(false);
     }
@@ -658,6 +685,7 @@ const FindMate = () => {
         setSubmittedQuery(query);
       } else {
         setAllMatches([]);
+        setVoiceResult(null);
         setSubmittedQuery('');
       }
     } catch (err) {
@@ -672,10 +700,10 @@ const FindMate = () => {
     setPendingFollowUids(prev => new Set(prev).add(mateUid));
     try {
       await followUser.mutateAsync(mateUid);
-      alert('Successfully followed user!');
+      showStatus('Successfully followed user!', 'success');
     } catch (err) {
       console.error('Failed to follow', err);
-      if (err.response?.data?.error) alert(err.response.data.error);
+      showStatus(err.response?.data?.error || 'Failed to follow user.', 'error');
     } finally {
       setPendingFollowUids(prev => {
         const next = new Set(prev);
@@ -700,7 +728,7 @@ const FindMate = () => {
         setRequestedUids(prev => new Set(prev).add(mateUid));
       } else {
         console.error('Failed to send match request', err);
-        alert(err.response?.data?.error || 'Failed to send match request.');
+        showStatus(err.response?.data?.error || 'Failed to send match request.', 'error');
       }
     } finally {
       setPendingRequestUids(prev => {
@@ -722,7 +750,7 @@ const FindMate = () => {
       }
     } catch (err) {
       console.error('Failed to start chat', err);
-      alert('Failed to start chat.');
+      showStatus('Failed to start chat.', 'error');
     } finally {
       setPendingChatUids(prev => {
         const next = new Set(prev);
@@ -732,8 +760,19 @@ const FindMate = () => {
     }
   };
 
+  const resetVoiceResults = () => {
+    setAllMatches([]);
+    setVoiceResult(null);
+    if (searchSource === 'voice') {
+      setSearchSource('text');
+      setSearchText('');
+      setSubmittedQuery('');
+    }
+  };
+
   const handleApplyFilters = () => {
     setAppliedFilters({ ...filters });
+    resetVoiceResults();
     setShowFilters(false);
   };
 
@@ -741,6 +780,40 @@ const FindMate = () => {
     const cleared = { college: '', department: '', year: '', minRating: 0, sortBy: 'relevance' };
     setFilters(cleared);
     setAppliedFilters(cleared);
+    resetVoiceResults();
+  };
+
+  const clearFilterChip = (key, value) => {
+    setFilters(f => ({ ...f, [key]: value }));
+    setAppliedFilters(f => ({ ...f, [key]: value }));
+    resetVoiceResults();
+  };
+
+  const handleLoadMore = async () => {
+    if (!currentUid || loadingMore || !hasMoreMatches) return;
+    const nextOffset = activeExtraPage.offset ?? ((Number(matchesResponse?.offset) || 0) + initialMatches.length);
+    const cursor = activeExtraPage.cursor ?? matchesResponse?.nextCursor ?? matchesResponse?.cursor ?? null;
+    setLoadingMore(true);
+    try {
+      const res = await matchService.getMatches(currentUid, {
+        ...appliedFilters,
+        offset: nextOffset,
+        ...(cursor ? { cursor } : {}),
+      });
+      const nextItems = (res?.data || res?.matches || []).map(normalizeMate);
+      setExtraPage((prev) => ({
+        scope: paginationScope,
+        items: prev.scope === paginationScope ? [...prev.items, ...nextItems] : nextItems,
+        hasMore: Boolean(res?.hasMore),
+        offset: (Number(res?.offset ?? nextOffset) || 0) + nextItems.length,
+        cursor: res?.nextCursor ?? res?.cursor ?? null,
+      }));
+    } catch (err) {
+      console.error('Failed to load more matches', err);
+      showStatus(err.response?.data?.error || 'Failed to load more matches.', 'error');
+    } finally {
+      setLoadingMore(false);
+    }
   };
 
   return (
@@ -751,6 +824,27 @@ const FindMate = () => {
         <p className="font-body-md text-body-md text-gray-600 dark:text-on-surface-variant mt-1">Discover peers who can help you grow.</p>
         </div>
       </header>
+
+      {statusMessage && (
+        <div
+          role={statusMessage.tone === 'error' ? 'alert' : 'status'}
+          className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm font-medium ${
+            statusMessage.tone === 'error'
+              ? 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800 text-red-700 dark:text-red-300'
+              : 'bg-[#DCFD8B]/20 dark:bg-[#DCFD8B]/10 border-[#DCFD8B]/50 text-[#3a4d00] dark:text-[#DCFD8B]'
+          }`}
+        >
+          <span>{statusMessage.text}</span>
+          <button
+            type="button"
+            onClick={() => setStatusMessage(null)}
+            aria-label="Dismiss message"
+            className="shrink-0 opacity-70 hover:opacity-100"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
 
       <div className="flex flex-col gap-6">
       <section className="bg-white dark:bg-surface-container rounded-2xl p-5 shadow-lg border border-gray-200 dark:border-surface-raised flex flex-col items-center justify-center gap-3 transition-colors">
@@ -810,10 +904,11 @@ const FindMate = () => {
             onChange={(e) => {
               const nextValue = e.target.value;
               setSearchSource('text');
-              if (nextValue.trim().length < 2) {
-                setSubmittedQuery('');
-                if (!nextValue.trim()) setAllMatches([]);
+              if (searchSource === 'voice' || nextValue.trim().length < 2) {
+                setAllMatches([]);
+                setVoiceResult(null);
               }
+              if (nextValue.trim().length < 2) setSubmittedQuery('');
               setSearchText(nextValue);
             }}
             placeholder="Search by voice, topic, name, college, or department..."
@@ -859,31 +954,31 @@ const FindMate = () => {
           {appliedFilters.college && (
             <span className="bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 text-xs px-3 py-1 rounded-full border border-purple-200 dark:border-purple-700 flex items-center gap-1">
               {appliedFilters.college}
-              <X size={12} className="cursor-pointer" onClick={() => { setFilters(f => ({ ...f, college: '' })); setAppliedFilters(f => ({ ...f, college: '' })); }} />
+              <X size={12} className="cursor-pointer" onClick={() => clearFilterChip('college', '')} />
             </span>
           )}
           {appliedFilters.department && (
             <span className="bg-cyan-100 dark:bg-cyan-900/30 text-cyan-700 dark:text-cyan-300 text-xs px-3 py-1 rounded-full border border-cyan-200 dark:border-cyan-700 flex items-center gap-1">
               {appliedFilters.department}
-              <X size={12} className="cursor-pointer" onClick={() => { setFilters(f => ({ ...f, department: '' })); setAppliedFilters(f => ({ ...f, department: '' })); }} />
+              <X size={12} className="cursor-pointer" onClick={() => clearFilterChip('department', '')} />
             </span>
           )}
           {appliedFilters.year && (
             <span className="bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300 text-xs px-3 py-1 rounded-full border border-green-200 dark:border-green-700 flex items-center gap-1">
               Year {appliedFilters.year}
-              <X size={12} className="cursor-pointer" onClick={() => { setFilters(f => ({ ...f, year: '' })); setAppliedFilters(f => ({ ...f, year: '' })); }} />
+              <X size={12} className="cursor-pointer" onClick={() => clearFilterChip('year', '')} />
             </span>
           )}
           {appliedFilters.minRating > 0 && (
             <span className="bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 text-xs px-3 py-1 rounded-full border border-amber-200 dark:border-amber-700 flex items-center gap-1">
               <Star size={10} className="fill-current" /> {appliedFilters.minRating}+
-              <X size={12} className="cursor-pointer" onClick={() => { setFilters(f => ({ ...f, minRating: 0 })); setAppliedFilters(f => ({ ...f, minRating: 0 })); }} />
+              <X size={12} className="cursor-pointer" onClick={() => clearFilterChip('minRating', 0)} />
             </span>
           )}
           {appliedFilters.sortBy !== 'relevance' && (
             <span className="bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 text-xs px-3 py-1 rounded-full border border-gray-200 dark:border-gray-700 flex items-center gap-1">
               Sort: {SORT_OPTIONS.find(s => s.value === appliedFilters.sortBy)?.label}
-              <X size={12} className="cursor-pointer" onClick={() => { setFilters(f => ({ ...f, sortBy: 'relevance' })); setAppliedFilters(f => ({ ...f, sortBy: 'relevance' })); }} />
+              <X size={12} className="cursor-pointer" onClick={() => clearFilterChip('sortBy', 'relevance')} />
             </span>
           )}
         </div>
@@ -922,6 +1017,19 @@ const FindMate = () => {
                 isRequestPending={pendingRequestUids.has(mate.uid)}
               />
             ))}
+          </div>
+        )}
+        {hasMoreMatches && (
+          <div className="flex justify-center pt-2">
+            <button
+              type="button"
+              onClick={handleLoadMore}
+              disabled={loadingMore}
+              className="inline-flex items-center gap-2 rounded-full border border-gray-200 dark:border-outline-variant bg-white dark:bg-surface-container px-5 py-2.5 text-sm font-semibold text-gray-800 dark:text-on-surface hover:border-[#7C3AED] disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+            >
+              {loadingMore && <Loader2 size={16} className="animate-spin" />}
+              {loadingMore ? 'Loading...' : 'Load More'}
+            </button>
           </div>
         )}
       </section>
