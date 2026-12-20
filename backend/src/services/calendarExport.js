@@ -88,6 +88,28 @@ function getSessionMeetLink(session = {}) {
   return `https://meet.jit.si/MindCraft-${generateSessionRoomSecret(session)}`;
 }
 
+function calendarTimes(session) {
+  const start = new Date(session.scheduledAt ?? session.scheduledFor ?? Date.now());
+  if (session.endTime != null) {
+    const end = new Date(session.endTime);
+    if (end > start) return { start, end };
+  }
+
+  const minutes = Number(session.duration);
+  const duration = Number.isFinite(minutes) && minutes > 0 ? minutes : 60;
+  return { start, end: new Date(start.getTime() + duration * 60000) };
+}
+
+function calendarTimeZone(value) {
+  const timeZone = typeof value === 'string' ? value.trim() : '';
+  if (!timeZone || /^[+-]/.test(timeZone)) return 'UTC';
+  try {
+    return new Intl.DateTimeFormat('en', { timeZone }).resolvedOptions().timeZone;
+  } catch {
+    return 'UTC';
+  }
+}
+
 /**
  * Generates a zero-failure Google Calendar Web Template URL (action=TEMPLATE)
  * with Jitsi link and optional peer email.
@@ -99,11 +121,8 @@ function getSessionMeetLink(session = {}) {
  */
 function generateCalendarDeepLink(session, peerName = 'Peer', peerEmail = null) {
   const sessionId = session.sessionId || session.id || 'room';
-  const start = new Date(session.scheduledAt || session.scheduledFor || Date.now());
-  const durationMins = Number(session.duration) || 60;
-  const end = session.endTime ? new Date(session.endTime) : new Date(start.getTime() + durationMins * 60 * 1000);
-  const pad = (n) => String(n).padStart(2, '0');
-  const fmt = (d) => `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}T${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}00Z`;
+  const { start, end } = calendarTimes(session);
+  const fmt = (date) => date.toISOString().replace(/[-:]|\.\d{3}/g, '');
 
   const isInPerson = session.mode === 'In-Person' || session.mode === 'IN_PERSON';
   const meetLink = isInPerson ? '' : (session.meetLink || getSessionMeetLink({ ...session, id: sessionId }));
@@ -142,9 +161,10 @@ function generateCalendarDeepLink(session, peerName = 'Peer', peerEmail = null) 
  * @param {object} tokens    — Google OAuth tokens
  * @param {string} peerName  — Name of the other user
  * @param {string} [peerEmail] — Email of the other user
+ * @param {string} [timeZone] — IANA time zone for the event, defaulting to UTC
  * @returns {Promise<{ eventId: string|null, htmlLink: string, meetLink?: string }>}
  */
-async function exportSessionToCalendar(session, tokens, peerName = 'Peer', peerEmail = null) {
+async function exportSessionToCalendar(session, tokens, peerName = 'Peer', peerEmail = null, timeZone = 'UTC') {
   const sessionId = session.sessionId || session.id || 'room';
   const { htmlLink: templateLink, meetLink: fallbackMeetLink } = generateCalendarDeepLink(session, peerName, peerEmail);
 
@@ -163,14 +183,8 @@ async function exportSessionToCalendar(session, tokens, peerName = 'Peer', peerE
 
     const calendar = google.calendar({ version: 'v3', auth: oAuth2Client });
 
-    const startDate = new Date(session.scheduledAt || session.scheduledFor || Date.now());
-    const endDate = new Date(startDate.getTime() + 60 * 60 * 1000);
-
-    const formatAsIST = (d) => {
-      const istOffset = 5.5 * 60 * 60 * 1000;
-      const local = new Date(d.getTime() + istOffset);
-      return local.toISOString().replace('Z', '');
-    };
+    const { start, end } = calendarTimes(session);
+    const zone = calendarTimeZone(timeZone);
 
     const isOnline = session.mode === 'Online' || session.mode === 'ONLINE';
     const isInPerson = session.mode === 'In-Person' || session.mode === 'IN_PERSON';
@@ -178,14 +192,8 @@ async function exportSessionToCalendar(session, tokens, peerName = 'Peer', peerE
     const event = {
       summary: `🎓 Mindcraft: ${session.skill || session.title || 'Tutoring'} with ${peerName}`,
       description: buildDescription(session, peerName),
-      start: {
-        dateTime: formatAsIST(startDate),
-        timeZone: 'Asia/Kolkata',
-      },
-      end: {
-        dateTime: formatAsIST(endDate),
-        timeZone: 'Asia/Kolkata',
-      },
+      start: { dateTime: start.toISOString(), timeZone: zone },
+      end: { dateTime: end.toISOString(), timeZone: zone },
       reminders: {
         useDefault: false,
         overrides: [
@@ -259,8 +267,8 @@ async function exportSessionToCalendar(session, tokens, peerName = 'Peer', peerE
       htmlLink: response?.data?.htmlLink || '',
       meetLink: generatedMeetLink || fallbackMeetLink,
     };
-  } catch (err) {
-    console.warn('[CalendarExport] Google Calendar API error or timeout, falling back to static room link:', err.message);
+  } catch {
+    console.warn('[CalendarExport] Google Calendar API error or timeout, falling back to static room link');
     return {
       eventId: null,
       htmlLink: templateLink,

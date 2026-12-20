@@ -2,6 +2,15 @@ jest.mock('@clerk/express', () => ({
   verifyToken: jest.fn(),
 }));
 
+const mockInsert = jest.fn();
+const mockSetCredentials = jest.fn();
+jest.mock('googleapis', () => ({
+  google: {
+    auth: { OAuth2: jest.fn(() => ({ setCredentials: mockSetCredentials })) },
+    calendar: () => ({ events: { insert: mockInsert } }),
+  },
+}));
+
 const mockUser = {
   id: 'user-caller-id',
   clerkUserId: 'clerk-caller',
@@ -50,7 +59,7 @@ const request = require('supertest');
 const { verifyToken } = require('@clerk/express');
 const { prisma } = require('../src/config/prisma');
 const { completeSession, cancelSession } = require('../src/services/sessionRouter');
-const { generateIcsCalendar, exportSessionToCalendar } = require('../src/services/calendarExport');
+const { generateIcsCalendar, generateCalendarDeepLink, exportSessionToCalendar } = require('../src/services/calendarExport');
 const sessionRoutes = require('../src/routes/session');
 const { globalErrorHandler } = require('../src/middleware/errorHandler');
 
@@ -184,6 +193,40 @@ describe('sessionRouter service', () => {
 });
 
 describe('calendarExport service', () => {
+  it('keeps a 90-minute session across a daylight saving change in both exports', async () => {
+    jest.replaceProperty(process, 'env', { ...process.env, GOOGLE_CLIENT_ID: 'test-client' });
+    mockInsert.mockResolvedValueOnce({ data: { id: 'event' } });
+    const session = { scheduledFor: new Date('2026-03-08T01:30:15-05:00'), duration: 90 };
+    const timeZone = 'America/New_York';
+
+    await exportSessionToCalendar(session, { access_token: 'test-token' }, 'Ada', null, timeZone);
+
+    const { resource } = mockInsert.mock.calls[0][0];
+    expect(resource.start).toEqual({ dateTime: '2026-03-08T06:30:15.000Z', timeZone });
+    expect(resource.end).toEqual({ dateTime: '2026-03-08T08:00:15.000Z', timeZone });
+    const { htmlLink } = generateCalendarDeepLink(session);
+    expect(new URL(htmlLink).searchParams.get('dates')).toBe('20260308T063015Z/20260308T080015Z');
+  });
+
+  it.each([
+    [{ endTime: '2026-12-01T11:45:00Z', duration: 30 }, '11:45', 'Invalid/Zone'],
+    [{ duration: '30' }, '10:30', undefined],
+    [{ endTime: 'invalid', duration: 120 }, '12:00', '+05:30'],
+    [{ duration: -10 }, '11:00', undefined],
+  ])('uses UTC and the same end time in both exports for %j', async (session, end, zone) => {
+    jest.replaceProperty(process, 'env', { ...process.env, GOOGLE_CLIENT_ID: 'test-client' });
+    mockInsert.mockResolvedValueOnce({ data: { id: 'event' } });
+    const scheduled = { scheduledAt: '2026-12-01T10:00:00Z', ...session };
+
+    await exportSessionToCalendar(scheduled, { access_token: 'test-token' }, 'Ada', null, zone);
+
+    const { resource } = mockInsert.mock.calls[0][0];
+    expect(resource.start.timeZone).toBe('UTC');
+    expect(resource.end).toEqual({ dateTime: `2026-12-01T${end}:00.000Z`, timeZone: 'UTC' });
+    const { htmlLink } = generateCalendarDeepLink(scheduled);
+    expect(new URL(htmlLink).searchParams.get('dates')).toBe(`20261201T100000Z/20261201T${end.replace(':', '')}00Z`);
+  });
+
   it('generates RFC 5545 compliant .ics with mandatory CRLF (\\r\\n) formatting', () => {
     const session = {
       id: 'test-session-123',
@@ -512,6 +555,67 @@ describe('Session API Routes Endpoints', () => {
     expect(url.searchParams.get('dates')).toBe('20261201T100000Z/20261201T110000Z');
     expect(url.searchParams.get('add')).toBe('turing@example.com');
     expect(url.searchParams.get('location')).toBe(res.body.data.meetLink);
+  });
+
+  describe('POST /api/session/:id/export-calendar', () => {
+    beforeEach(() => {
+      jest.replaceProperty(process, 'env', { ...process.env, GOOGLE_CLIENT_ID: 'test-client' });
+      prisma.tutoringSession.findUnique.mockResolvedValueOnce({
+        id: 'session-cal-1',
+        teacher: { clerkUserId: 'clerk-teacher', name: 'Ada', email: 'ada@example.com' },
+        learner: { clerkUserId: 'clerk-caller' },
+        status: 'UPCOMING',
+        mode: 'ONLINE',
+        scheduledFor: new Date('2026-12-01T10:00:00Z'),
+        duration: 90,
+      });
+    });
+
+    const post = (googleTokens) => request(app)
+      .post('/api/session/session-cal-1/export-calendar')
+      .set('Authorization', 'Bearer valid-token')
+      .send({ googleTokens, timeZone: 'Europe/Paris' })
+      .expect(200);
+
+    it('returns the inserted event and meeting links when given an access token', async () => {
+      const htmlLink = 'https://calendar.google.com/event?eid=test';
+      const meetLink = 'https://meet.google.com/test';
+      mockInsert.mockResolvedValueOnce({
+        data: { htmlLink, conferenceData: { entryPoints: [{ entryPointType: 'video', uri: meetLink }] } },
+      });
+
+      const res = await post({ access_token: 'test-token', refresh_token: 'unused' });
+
+      expect(mockSetCredentials).toHaveBeenCalledWith({ access_token: 'test-token' });
+      const { resource } = mockInsert.mock.calls[0][0];
+      expect(resource.start.timeZone).toBe('Europe/Paris');
+      expect(resource.attendees).toEqual([{ email: 'ada@example.com' }]);
+      expect(res.body.data).toEqual({ htmlLink, meetLink });
+    });
+
+    it('falls back to the scheduled template when Calendar rejects the token', async () => {
+      mockInsert.mockRejectedValueOnce(new Error('Expired token'));
+      const res = await post({ access_token: 'expired' });
+      expect(mockInsert).toHaveBeenCalledTimes(1);
+      expect(new URL(res.body.data.htmlLink).searchParams.get('dates')).toBe('20261201T100000Z/20261201T113000Z');
+      expect(res.body.data.meetLink).toMatch(/^https:\/\/meet\.jit\.si\//);
+    });
+
+    it('skips the API without a usable access token', async () => {
+      const res = await post({ access_token: ' ' });
+      expect(mockInsert).not.toHaveBeenCalled();
+      expect(new URL(res.body.data.htmlLink).searchParams.get('action')).toBe('TEMPLATE');
+    });
+
+    it('keeps the GET calendar alias read-only even with a token', async () => {
+      const res = await request(app)
+        .get('/api/session/session-cal-1/calendar')
+        .set('Authorization', 'Bearer valid-token')
+        .send({ googleTokens: { access_token: 'test-token' } })
+        .expect(200);
+      expect(mockInsert).not.toHaveBeenCalled();
+      expect(new URL(res.body.data.htmlLink).searchParams.get('action')).toBe('TEMPLATE');
+    });
   });
 
   it('Gate #7: exportSessionToCalendar falls back cleanly when Google OAuth credentials/tokens are missing or denied', async () => {
